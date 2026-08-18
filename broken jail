@@ -1,0 +1,251 @@
+# Knife Reach — Roblox Studio
+
+Sistema di coltello con portata configurabile per un'esperienza Roblox di tua proprietà.
+
+## Struttura
+
+```text
+KnifeReach/
+├── README.md
+├── src/
+│   ├── ServerScriptService/
+│   │   └── KnifeServer.server.lua
+│   ├── ReplicatedStorage/
+│   │   └── KnifeConfig.lua
+│   └── StarterPlayer/
+│       └── StarterPlayerScripts/
+│           └── KnifeClient.client.lua
+└── LICENSE
+```
+
+## `src/ReplicatedStorage/KnifeConfig.lua`
+
+```lua
+return {
+    Reach = 12,
+    Cooldown = 0.65,
+    Damage = 100,
+
+    -- Limite massimo imposto dal server.
+    MaxReach = 12,
+
+    -- Angolo massimo del cono d'attacco.
+    AttackAngle = 70,
+}
+```
+
+## `src/ServerScriptService/KnifeServer.server.lua`
+
+```lua
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Config = require(
+    ReplicatedStorage:WaitForChild("KnifeConfig")
+)
+
+local Remote = ReplicatedStorage:FindFirstChild("KnifeAttack")
+
+if not Remote then
+    Remote = Instance.new("RemoteEvent")
+    Remote.Name = "KnifeAttack"
+    Remote.Parent = ReplicatedStorage
+end
+
+local lastAttack = {}
+
+local function getRoot(character)
+    if not character then
+        return nil
+    end
+
+    return character:FindFirstChild("HumanoidRootPart")
+end
+
+local function isAlive(character)
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    return humanoid and humanoid.Health > 0
+end
+
+local function canAttack(player)
+    local now = os.clock()
+    local previous = lastAttack[player] or 0
+
+    if now - previous < Config.Cooldown then
+        return false
+    end
+
+    lastAttack[player] = now
+    return true
+end
+
+local function validTarget(attacker, target)
+    if not target or target == attacker then
+        return false
+    end
+
+    local character = target.Character
+
+    if not character or not isAlive(character) then
+        return false
+    end
+
+    return true
+end
+
+local function insideAttackCone(attackerRoot, targetRoot)
+    local offset = targetRoot.Position - attackerRoot.Position
+    local distance = offset.Magnitude
+
+    if distance > Config.MaxReach then
+        return false
+    end
+
+    if distance <= 0.01 then
+        return true
+    end
+
+    local direction = offset.Unit
+    local dot = attackerRoot.CFrame.LookVector:Dot(direction)
+
+    local minimumDot = math.cos(math.rad(Config.AttackAngle / 2))
+
+    return dot >= minimumDot
+end
+
+Remote.OnServerEvent:Connect(function(player)
+    if not canAttack(player) then
+        return
+    end
+
+    local character = player.Character
+
+    if not character or not isAlive(character) then
+        return
+    end
+
+    local attackerRoot = getRoot(character)
+
+    if not attackerRoot then
+        return
+    end
+
+    -- Il server calcola autonomamente la portata:
+    -- il client non può scegliere una distanza arbitraria.
+    for _, target in ipairs(Players:GetPlayers()) do
+        if validTarget(player, target) then
+            local targetRoot = getRoot(target.Character)
+
+            if targetRoot and insideAttackCone(attackerRoot, targetRoot) then
+                local humanoid =
+                    target.Character:FindFirstChildOfClass("Humanoid")
+
+                if humanoid then
+                    humanoid:TakeDamage(Config.Damage)
+                end
+            end
+        end
+    end
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+    lastAttack[player] = nil
+end)
+```
+
+## `src/StarterPlayer/StarterPlayerScripts/KnifeClient.client.lua`
+
+```lua
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local Remote = ReplicatedStorage:WaitForChild("KnifeAttack")
+
+local attacking = false
+
+local function attack()
+    if attacking then
+        return
+    end
+
+    attacking = true
+
+    Remote:FireServer()
+
+    task.delay(0.1, function()
+        attacking = false
+    end)
+end
+
+UserInputService.InputBegan:Connect(function(input, processed)
+    if processed then
+        return
+    end
+
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        attack()
+    end
+end)
+```
+
+## Installazione
+
+1. Crea `KnifeConfig` come `ModuleScript` dentro `ReplicatedStorage`.
+2. Inserisci `KnifeServer.server.lua` in `ServerScriptService`.
+3. Inserisci `KnifeClient.client.lua` in `StarterPlayer > StarterPlayerScripts`.
+4. Configura `Reach`, `Cooldown` e `Damage` nel `KnifeConfig`.
+5. Prova il sistema con **Test > Start** in Roblox Studio.
+
+Il client comunica soltanto la richiesta di attacco; distanza, bersagli, cooldown e danno vengono verificati dal server. Questo segue il modello raccomandato dalla documentazione Roblox per i `RemoteEvent`.
+
+## `README.md`
+
+````md
+# Knife Reach
+
+Configurabile knife-combat system per Roblox Studio.
+
+## Features
+
+- Server-side hit detection
+- Configurable reach
+- Configurable cooldown
+- Configurable damage
+- Attack cone
+- Server validation
+- GitHub-friendly structure
+
+## Important
+
+Questo progetto è destinato a esperienze Roblox controllate dallo sviluppatore.
+Non è progettato per essere iniettato in giochi di terze parti tramite exploit executor.
+
+## Configuration
+
+Modifica `src/ReplicatedStorage/KnifeConfig.lua`.
+
+```lua
+Reach = 12
+Cooldown = 0.65
+Damage = 100
+MaxReach = 12
+AttackAngle = 70
+````
+
+## Security
+
+Il client non può specificare arbitrariamente:
+
+* la distanza dell'attacco;
+* il bersaglio;
+* il danno;
+* il cooldown.
+
+Il server determina autonomamente se l'attacco è valido.
+
+```
+
+Questa struttura è adatta a essere copiata in un repository GitHub e poi importata/organizzata nel tuo progetto Roblox. La validazione server-side è particolarmente importante perché Roblox considera i dati provenienti dal client manipolabili.
+```
